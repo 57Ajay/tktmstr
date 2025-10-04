@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/mail"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
 )
 
 type Response struct {
@@ -30,44 +32,7 @@ func RespondJSON(w http.ResponseWriter, status int, data any) {
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		fmt.Errorf("Failed to encode response: %s" + err.Error())
-	}
-}
-
-// RespondError sends an error response
-func RespondError(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-
-	response := Response{
-		Success: false,
-		Error: &ErrorInfo{
-			Code:    http.StatusText(status),
-			Message: message,
-		},
-	}
-
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		fmt.Errorf("Failed to encode error response: %s" + err.Error())
-	}
-}
-
-// RespondErrorWithDetails sends an error response with details
-func RespondErrorWithDetails(w http.ResponseWriter, status int, message string, details map[string]string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-
-	response := Response{
-		Success: false,
-		Error: &ErrorInfo{
-			Code:    http.StatusText(status),
-			Message: message,
-			Details: details,
-		},
-	}
-
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		fmt.Errorf("Failed to encode error response: %s" + err.Error())
+		fmt.Printf("Failed to encode error response: \n%s\n", err.Error())
 	}
 }
 
@@ -108,4 +73,49 @@ func ValidationErrors(err error) map[string]string {
 	}
 
 	return errors
+}
+
+func RespondError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	response := Response{
+		Success: false,
+		Error: &ErrorInfo{
+			Code:    http.StatusText(status),
+			Message: message,
+		},
+	}
+
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		fmt.Printf("Failed to encode error response: %s", err.Error())
+	}
+}
+
+func RespondErrorWithDetails(w http.ResponseWriter, status int, message string, details map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	response := Response{
+		Success: false,
+		Error: &ErrorInfo{
+			Code:    http.StatusText(status),
+			Message: message,
+			Details: details,
+		},
+	}
+
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		fmt.Printf("Failed to encode error response: %s", err.Error())
+	}
+}
+
+func IsUUID(u string) bool {
+	_, err := uuid.Parse(u)
+	return err == nil
+}
+
+func IsValidEmail(email string) bool {
+	_, err := mail.ParseAddress(email)
+	return err == nil
 }

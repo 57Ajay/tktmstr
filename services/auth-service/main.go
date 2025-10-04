@@ -6,40 +6,42 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/57ajay/tktmstr/services/auth-service/config"
 	"github.com/57ajay/tktmstr/services/auth-service/database"
-	"github.com/57ajay/tktmstr/services/auth-service/handlers"
+	"github.com/57ajay/tktmstr/services/auth-service/handler"
 	"github.com/57ajay/tktmstr/services/auth-service/service"
-	"github.com/57ajay/tktmstr/services/auth-service/utils"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/cors"
+)
+
+const (
+	AUTH_SERVER_ADDR = 8080
 )
 
 func main() {
-	cfg, err := database.LoadConfig()
 
+	cfg, err := config.LoadConfig()
 	if err != nil {
-		fmt.Printf("Failed to load configuration: %v\n", err)
-		os.Exit(1)
+		fmt.Println("Failed to load config")
+		os.Exit(69)
 	}
 
-	db, err := database.NewDatabase(
-		cfg.Database.GetDSN(),
-		cfg.Redis.GetRedisAddr(),
-		cfg.Redis.Password,
-		cfg.Redis.DB,
-	)
+	psqlDsn := cfg.PSQL.GetDSN()
+	db, err := database.NewDatabase(psqlDsn)
 	if err != nil {
 		fmt.Printf("Failed to init the db: %s", err.Error())
+		return
 	}
 	defer db.Close()
+	fmt.Println("Connected to psql: ", db)
 
 	router := setupRouter(cfg, db)
 
 	server := &http.Server{
-		Addr:         ":" + string(cfg.Database.Port),
+		Addr:         ":" + strconv.Itoa(AUTH_SERVER_ADDR),
 		Handler:      router,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
@@ -52,13 +54,14 @@ func main() {
 		}
 	}()
 
+	fmt.Printf("Auth Server is running on port: %d\n", AUTH_SERVER_ADDR)
+
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
 	fmt.Println("Shutting down server...")
 
-	// Graceful shutdown with timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -70,34 +73,12 @@ func main() {
 
 }
 
-func setupRouter(cfg *database.Config, db *database.DB) *chi.Mux {
+func setupRouter(cfg *config.Config, db *database.DB) *chi.Mux {
 	router := chi.NewRouter()
 
-	authService := service.NewAuthService(db.PSQL, db.Redis, cfg)
-
-	router.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   []string{"http://localhost:3000", "http://localhost:8080"},
-		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token", "X-Session-ID"},
-		ExposedHeaders:   []string{"Link", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"},
-		AllowCredentials: true,
-		MaxAge:           300,
-	}))
-
-	router.Get("/api/v1", func(w http.ResponseWriter, r *http.Request) {
-		utils.RespondJSON(w, http.StatusOK, map[string]string{
-			"message": "Fastest way to book ticker",
-			"status":  "operational",
-			"version": "1.0.0",
-		})
-	})
-
-	router.Route("/api/v1", func(r chi.Router) {
-		authHandler := handlers.NewAuthHandler(authService)
-
-		r.Post("/register", authHandler.Register)
-		r.Post("/getByEmail", authHandler.GetByEmail)
-	})
+	authService := service.NewAuthService(db.PSQL, cfg)
+	authHandler := handler.NewAuthHandler(authService)
+	router.Mount("/api/v1/auth", authHandler.Routes())
 
 	return router
 

@@ -1,29 +1,23 @@
 package model
 
 import (
-	// "fmt"
-	"time"
-
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
+	"time"
 )
 
-// User roles
 const (
-	RoleReader = "reader"
-	RoleAuthor = "author"
-	RoleEditor = "editor"
-	RoleAdmin  = "admin"
+	RoleUser         = "user"
+	RoleEventManager = "editor"
+	RoleAdmin        = "admin"
 )
 
-// User Model
 type User struct {
 	ID                  uuid.UUID  `db:"id" json:"id"`
 	Email               string     `db:"email" json:"email" validate:"required,email,max=255"`
 	Username            string     `db:"username" json:"username" validate:"required,min=3,max=100"`
 	PasswordHash        string     `db:"password_hash" json:"-"`
 	FullName            *string    `db:"full_name" json:"full_name,omitempty"`
-	Bio                 *string    `db:"bio" json:"bio,omitempty"`
 	AvatarURL           *string    `db:"avatar_url" json:"avatar_url,omitempty"`
 	Role                string     `db:"role" json:"role"`
 	IsActive            bool       `db:"is_active" json:"is_active"`
@@ -43,29 +37,9 @@ type UserRegistration struct {
 	FullName string `json:"full_name,omitempty" validate:"max=255"`
 }
 
-type UserLogin struct {
-	EmailOrUsername string `json:"email_or_username" validate:"required"`
-	Password        string `json:"password" validate:"required"`
-}
-
-type UserUpdate struct {
-	FullName  *string `json:"full_name,omitempty" validate:"omitempty,max=255"`
-	Bio       *string `json:"bio,omitempty"`
-	AvatarURL *string `json:"avatar_url,omitempty" validate:"omitempty,url"`
-}
-
-// UserResponse is the public representation of a user
-type UserResponse struct {
-	ID          uuid.UUID  `json:"id"`
-	Email       string     `json:"email,omitempty"`
-	Username    string     `json:"username"`
-	FullName    string     `json:"full_name,omitempty"`
-	Bio         string     `json:"bio,omitempty"`
-	AvatarURL   string     `json:"avatar_url,omitempty"`
-	Role        string     `json:"role"`
-	IsVerified  bool       `json:"is_verified"`
-	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+type UserSignIn struct {
+	UsernameOrEmail string `json:"username_or_email" validate:"required,max=255"`
+	Password        string `json:"password" validate:"return"`
 }
 
 func HashPassword(password string) (string, error) {
@@ -78,25 +52,6 @@ func CheckPasswordHash(password, hash string) bool {
 	return err == nil
 }
 
-// ToResponse converts User to UserResponse
-func (u *User) ToResponse(includeEmail bool) UserResponse {
-	resp := UserResponse{
-		ID:          u.ID,
-		Username:    u.Username,
-		Role:        u.Role,
-		IsVerified:  u.IsVerified,
-		CreatedAt:   u.CreatedAt,
-		FullName:    deref(u.FullName),
-		Bio:         deref(u.Bio),
-		AvatarURL:   deref(u.AvatarURL),
-		LastLoginAt: u.LastLoginAt,
-	}
-	if includeEmail {
-		resp.Email = u.Email
-	}
-	return resp
-}
-
 func (u *User) CanWrite() bool {
 	return u.Role == RoleAuthor || u.Role == RoleEditor || u.Role == RoleAdmin
 }
@@ -107,12 +62,4 @@ func (u *User) CanModerate() bool {
 
 func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
-}
-
-// Dereference the pointers safely
-func deref(p *string) string {
-	if p != nil {
-		return *p
-	}
-	return ""
 }

@@ -2,51 +2,59 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
-	model "github.com/57ajay/tktmstr/services/auth-service/models"
+	"github.com/57ajay/tktmstr/services/auth-service/model"
+	"github.com/57ajay/tktmstr/services/auth-service/utils"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
+)
+
+var (
+	InvalidField = errors.New("Invalid field provided only id, username and email are accepted")
+	InvalidUUID  = errors.New("Invalid id, It must be a valid UUID")
+	InvalidEmail = errors.New("Invalid email")
 )
 
 type UserRepository struct {
-	*pgxpool.Pool
-	*redis.Client
+	PsqlDBPool *pgxpool.Pool
 }
 
-func NewUserRepository(db *pgxpool.Pool, redis *redis.Client) *UserRepository {
+func NewUserRepository(psql_pool *pgxpool.Pool) *UserRepository {
 	return &UserRepository{
-		db, redis,
+		PsqlDBPool: psql_pool,
 	}
 }
 
-func (r *UserRepository) Create(ctx context.Context, u *model.User) error {
+func (ur *UserRepository) RegisterUser(ctx context.Context, u *model.User) error {
+	// fmt.Println("Request Reached Here IN repository: RegisterUser")
 
-	query := `
-		INSERT INTO users (
+	query := `INSERT INTO users(
 			email, username, password_hash,
-			full_name, bio, avatar_url, role,
+			full_name, avatar_url, role,
 			is_active, is_verified, verification_token,
 			reset_token, reset_token_expires_at,
-			last_login_at, created_at, updated_at
-		) VALUES (
-			$1, $2, $3, $4,
+			last_login_at
+	) VALUES (
+		$1, $2, $3, $4,
 			$5, $6, $7, $8,
 			$9, $10, $11,
-			$12, $13,
-			$14, $15, $16
-		)
-		RETURNING id, created_at, updated_at
+			$12
+	)
+	RETURNING id, created_at, updated_at
 	`
 
-	row := r.QueryRow(ctx, query,
-		u.Email, u.Username, u.PasswordHash,
-		u.FullName, u.Bio, u.AvatarURL, u.Role,
+	_username := strings.ToLower(strings.TrimSpace(u.Username))
+
+	row := ur.PsqlDBPool.QueryRow(ctx, query,
+		u.Email, _username, u.PasswordHash,
+		u.FullName, u.AvatarURL, u.Role,
 		u.IsActive, u.IsVerified, u.VerificationToken,
 		u.ResetToken, u.ResetTokenExpiresAt,
-		u.LastLoginAt, u.CreatedAt, u.UpdatedAt,
+		u.LastLoginAt,
 	)
 
 	if err := row.Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt); err != nil {
@@ -58,47 +66,118 @@ func (r *UserRepository) Create(ctx context.Context, u *model.User) error {
 
 	fmt.Printf("User Created with Id: %s", u.ID)
 	return nil
+
 }
 
-func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*model.User, error) {
-	query := `
-		SELECT
-			id, email, username, password_hash,
-			full_name, bio, avatar_url, role,
-			is_active, is_verified, verification_token,
-			reset_token, reset_token_expires_at,
-			last_login_at, created_at, updated_at
-		FROM users
-		WHERE email = $1
-		LIMIT 1
-	`
+type SearchField string
+
+const (
+	SearchFieldEmail    SearchField = "email"
+	SearchFieldUsername SearchField = "username"
+	SearchFieldID       SearchField = "id"
+)
+
+func (ur *UserRepository) GetUserByField(ctx context.Context, field SearchField, value string) (*model.User, error) {
+
+	cleanValue := strings.TrimSpace(value)
+	if cleanValue == "" {
+		return nil, nil
+	}
+
+	var fieldName string
+	switch field {
+	case SearchFieldEmail:
+		if utils.IsValidEmail(cleanValue) {
+			fieldName = "email"
+		} else {
+			return nil, InvalidEmail
+		}
+	case SearchFieldUsername:
+		fieldName = "username"
+	case SearchFieldID:
+		if utils.IsUUID(cleanValue) {
+			fieldName = "id"
+		} else {
+			return nil, InvalidUUID
+		}
+	default:
+		return nil, InvalidField
+	}
+
+	query := fmt.Sprintf(`
+        SELECT
+            id, email, username, password_hash,
+            full_name, avatar_url, role,
+            is_active, is_verified, verification_token,
+            reset_token, reset_token_expires_at,
+            last_login_at
+        FROM users
+        WHERE %s = $1
+        LIMIT 1
+    `, fieldName)
 
 	u := &model.User{}
-	err := r.QueryRow(ctx, query, email).Scan(
+	err := ur.PsqlDBPool.QueryRow(ctx, query, cleanValue).Scan(
 		&u.ID, &u.Email, &u.Username, &u.PasswordHash,
-		&u.FullName, &u.Bio, &u.AvatarURL, &u.Role,
+		&u.FullName, &u.AvatarURL, &u.Role,
 		&u.IsActive, &u.IsVerified, &u.VerificationToken,
 		&u.ResetToken, &u.ResetTokenExpiresAt,
-		&u.LastLoginAt, &u.CreatedAt, &u.UpdatedAt,
+		&u.LastLoginAt,
 	)
+
 	if err != nil {
-		if err.Error() == pgx.ErrNoRows.Error() {
+		if err == pgx.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("failed to fetch user by email: %w", err)
+		return nil, fmt.Errorf("failed to fetch user by %s: %w", fieldName, err)
 	}
 
 	return u, nil
 }
 
-func (r *UserRepository) EmailExists(ctx context.Context, email string) (bool, error) {
-	query := `SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`
+func (ur *UserRepository) EmailOrUsernameExists(ctx context.Context, email, username string) (bool, error) {
+
+	cleanEmail := strings.TrimSpace(email)
+	cleanUsername := strings.TrimSpace(username)
+
+	var conditions []string
+	var args []any
+
+	paramCounter := 1
+
+	if cleanEmail != "" {
+		conditions = append(conditions, fmt.Sprintf("email = $%d", paramCounter))
+		args = append(args, cleanEmail)
+		paramCounter++
+	}
+
+	if cleanUsername != "" {
+		conditions = append(conditions, fmt.Sprintf("username = $%d", paramCounter))
+		args = append(args, cleanUsername)
+		paramCounter++
+	}
+
+	if len(conditions) == 0 {
+		return false, fmt.Errorf("both email and username are empty or only contain spaces")
+	}
+
+	whereClause := strings.Join(conditions, " OR ")
+
+	query := fmt.Sprintf(`
+        SELECT EXISTS(
+            SELECT 1
+            FROM users
+            WHERE %s
+        )`, whereClause)
 
 	var exists bool
-	err := r.QueryRow(ctx, query, email).Scan(&exists)
+
+	err := ur.PsqlDBPool.QueryRow(ctx, query, args...).Scan(&exists)
+
 	if err != nil {
-		return false, fmt.Errorf("failed to check email existence: %w", err)
+		return false, fmt.Errorf("failed to check existence: %w", err)
 	}
 
 	return exists, nil
+
 }
