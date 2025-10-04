@@ -2,13 +2,16 @@ package config
 
 import (
 	"fmt"
-	"github.com/joho/godotenv"
 	"os"
 	"strconv"
+	"time"
+
+	"github.com/joho/godotenv"
 )
 
 type Config struct {
 	PSQL PsqlConfig
+	JWT  JwtConfig
 }
 
 type PsqlConfig struct {
@@ -18,6 +21,11 @@ type PsqlConfig struct {
 	Password string
 	DBName   string
 	SSLMode  string
+}
+
+type JwtConfig struct {
+	Secret string
+	Expiry time.Duration
 }
 
 func LoadConfig() (*Config, error) {
@@ -34,9 +42,14 @@ func LoadConfig() (*Config, error) {
 		DBName:   getEnv("DB_NAME", "tktmstrdb"),
 		SSLMode:  getEnv("DB_SSL_MODE", "disable"),
 	}
+	jwt := JwtConfig{
+		Secret: getEnv("JWT_SECRET", "your-super-secret-jwt-key"),
+		Expiry: getEnv("JWT_EXPIRY", 24*time.Hour),
+	}
 
 	config := &Config{
 		PSQL: psql,
+		JWT:  jwt,
 	}
 
 	return config, nil
@@ -44,7 +57,7 @@ func LoadConfig() (*Config, error) {
 }
 
 type EnvType interface {
-	string | int | bool | float64
+	string | int | bool | float64 | time.Duration
 }
 
 func getEnv[T EnvType](key string, defaultValue T) T {
