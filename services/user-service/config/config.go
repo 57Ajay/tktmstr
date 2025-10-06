@@ -10,8 +10,9 @@ import (
 )
 
 type Config struct {
-	PSQL PsqlConfig
-	JWT  JwtConfig
+	PSQL  PsqlConfig
+	JWT   JwtConfig
+	REDIS RedisConfig
 }
 
 type PsqlConfig struct {
@@ -26,6 +27,13 @@ type PsqlConfig struct {
 type JwtConfig struct {
 	Secret string
 	Expiry time.Duration
+}
+
+type RedisConfig struct {
+	Host     string
+	Port     uint16
+	Password string
+	DB       uint16
 }
 
 func LoadConfig() (*Config, error) {
@@ -46,10 +54,17 @@ func LoadConfig() (*Config, error) {
 		Secret: getEnv("JWT_SECRET", "your-super-secret-jwt-key"),
 		Expiry: getEnv("JWT_EXPIRY", 24*time.Hour),
 	}
+	redis := RedisConfig{
+		Host:     getEnv("REDIS_HOST", "localhost"),
+		Port:     uint16(getEnv("REDIS_PORT", 6379)),
+		Password: getEnv("REDIS_PASSWORD", ""),
+		DB:       uint16(getEnv("REDIS_DB", 0)),
+	}
 
 	config := &Config{
-		PSQL: psql,
-		JWT:  jwt,
+		PSQL:  psql,
+		JWT:   jwt,
+		REDIS: redis,
 	}
 
 	return config, nil
@@ -57,7 +72,7 @@ func LoadConfig() (*Config, error) {
 }
 
 type EnvType interface {
-	string | int | bool | float64 | time.Duration
+	string | int | bool | time.Duration
 }
 
 func getEnv[T EnvType](key string, defaultValue T) T {
@@ -99,4 +114,8 @@ func getEnv[T EnvType](key string, defaultValue T) T {
 func (d *PsqlConfig) GetDSN() string {
 	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
 		d.Host, d.Port, d.User, d.Password, d.DBName, d.SSLMode)
+}
+
+func (r *RedisConfig) GetRedisAddr() string {
+	return fmt.Sprintf("%s:%d", r.Host, r.Port)
 }

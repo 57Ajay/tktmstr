@@ -37,9 +37,24 @@ type UserRegistration struct {
 	FullName string `json:"full_name,omitempty" validate:"max=255"`
 }
 
+type UserResponse struct {
+	ID         uuid.UUID `json:"id"`
+	Email      string    `json:"email,omitempty"`
+	Username   string    `json:"username"`
+	FullName   string    `json:"full_name,omitempty"`
+	AvatarURL  string    `json:"avatar_url,omitempty"`
+	Role       string    `json:"role"`
+	IsVerified bool      `json:"is_verified"`
+}
+
 type UserSignIn struct {
 	UsernameOrEmail string `json:"username_or_email" validate:"required,max=255"`
-	Password        string `json:"password" validate:"return"`
+	Password        string `json:"password" validate:"required"`
+}
+
+type UserSignOut struct {
+	UserId      uuid.UUID `json:"userId" validate:"required"`
+	AccessToken string    `json:"accessToken" validate:"required"`
 }
 
 func HashPassword(password string) (string, error) {
@@ -53,13 +68,33 @@ func CheckPasswordHash(password, hash string) bool {
 }
 
 func (u *User) CanWrite() bool {
-	return u.Role == RoleAuthor || u.Role == RoleEditor || u.Role == RoleAdmin
+	return u.Role == RoleEventManager || u.Role == RoleAdmin
 }
 
 func (u *User) CanModerate() bool {
-	return u.Role == RoleEditor || u.Role == RoleAdmin
+	return u.Role == RoleAdmin
 }
 
 func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
+}
+
+func (u *User) ToResponse() UserResponse {
+	resp := UserResponse{
+		ID:         u.ID,
+		Username:   u.Username,
+		Role:       u.Role,
+		IsVerified: u.IsVerified,
+		FullName:   deref(u.FullName),
+		AvatarURL:  deref(u.AvatarURL),
+		Email:      u.Email,
+	}
+	return resp
+}
+
+func deref(p *string) string {
+	if p != nil {
+		return *p
+	}
+	return ""
 }

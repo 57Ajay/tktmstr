@@ -24,7 +24,9 @@ func (h *AuthHandler) Routes() chi.Router {
 
 	r := chi.NewRouter()
 	r.Post("/register", h.RegisterUser)
-	r.Post("/GetUserByField", h.GetUserByField)
+	r.Post("/getUserByField", h.GetUserByField)
+	r.Post("/signin", h.SignInUser)
+	r.Post("/signout", h.SignOutUser)
 
 	return r
 }
@@ -104,4 +106,75 @@ func (h *AuthHandler) GetUserByField(w http.ResponseWriter, r *http.Request) {
 	}
 
 	utils.RespondJSON(w, http.StatusOK, user)
+}
+
+func (h *AuthHandler) SignInUser(w http.ResponseWriter, r *http.Request) {
+	var req model.UserSignIn
+	if err := utils.ParseJSON(r, &req); err != nil {
+		details := utils.ValidationErrors(err)
+		if len(details) > 0 {
+			utils.RespondErrorWithDetails(w, http.StatusBadRequest, "Validation failed", details)
+		} else {
+			utils.RespondError(w, http.StatusBadRequest, "Invalid request body")
+		}
+		return
+	}
+
+	tokens, loggedInUser, err := h.AuthService.SignIn(r.Context(), &req)
+	if err != nil {
+		switch err {
+		case service.ErrInvalidEmail:
+			utils.RespondError(w, http.StatusBadRequest, "Invalid Email")
+		case service.ErrInvalidField:
+			utils.RespondError(w, http.StatusBadRequest, "Invalid username/email or password provided")
+		case service.ErrFailedToGetUser:
+			utils.RespondError(w, http.StatusBadGateway, "Failed to get User")
+		case service.ErrUserInactive:
+			utils.RespondError(w, http.StatusBadRequest, "User is Inactive")
+		case service.ErrInvalidCredentials:
+			utils.RespondError(w, http.StatusBadRequest, "Invalid username/email or password provided")
+		case service.ErrSignInFailed:
+			utils.RespondError(w, http.StatusBadGateway, "Failed to signIn User")
+		default:
+			utils.RespondError(w, http.StatusBadGateway, "Something went wrong please try again later")
+		}
+		return
+	}
+	resposne := map[string]any{
+		"tokens": tokens,
+		"user":   loggedInUser.ToResponse(),
+	}
+
+	utils.RespondJSON(w, http.StatusOK, resposne)
+}
+
+func (h *AuthHandler) SignOutUser(w http.ResponseWriter, r *http.Request) {
+	var req model.UserSignOut
+	if err := utils.ParseJSON(r, &req); err != nil {
+		details := utils.ValidationErrors(err)
+		if len(details) > 0 {
+			utils.RespondErrorWithDetails(w, http.StatusBadRequest, "Validation failed", details)
+		} else {
+			utils.RespondError(w, http.StatusBadRequest, "Invalid request body")
+		}
+		return
+	}
+
+	if err := h.AuthService.SignOut(r.Context(), req.UserId, req.AccessToken); err != nil {
+		switch err {
+		case service.ErrTokenBlacklist:
+			utils.RespondError(w, http.StatusNotFound, "Failed to blacklist AccessToken token")
+		case service.ErrRefreshTokenScan:
+			utils.RespondError(w, http.StatusNotFound, "Failed to scan the user refresh tokens")
+		case service.ErrRefreshTokenDelete:
+			utils.RespondError(w, http.StatusNotFound, "Failed to delete user's refresh tokens")
+		default:
+			utils.RespondError(w, http.StatusNotFound, "Something went wrong")
+		}
+		return
+	}
+
+	fmt.Println("User successfully signed out")
+	utils.RespondJSON(w, http.StatusOK, nil)
+
 }

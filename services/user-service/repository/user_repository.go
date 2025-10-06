@@ -11,21 +11,23 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 var (
-	InvalidField = errors.New("Invalid field provided only id, username and email are accepted")
-	InvalidUUID  = errors.New("Invalid id, It must be a valid UUID")
-	InvalidEmail = errors.New("Invalid email")
+	InvalidField        = errors.New("Invalid field provided only id, username and email are accepted")
+	InvalidUUID         = errors.New("Invalid id, It must be a valid UUID")
+	InvalidEmail        = errors.New("Invalid email")
+	InvalidFieldOrValue = errors.New("No rows")
 )
 
 type UserRepository struct {
-	PsqlDBPool *pgxpool.Pool
+	*DBRepository
 }
 
-func NewUserRepository(psql_pool *pgxpool.Pool) *UserRepository {
+func NewUserRepository(psql_pool *pgxpool.Pool, redis_conn *redis.Client) *UserRepository {
 	return &UserRepository{
-		PsqlDBPool: psql_pool,
+		DBRepository: NewDBRepository(psql_pool, redis_conn),
 	}
 }
 
@@ -78,11 +80,13 @@ const (
 )
 
 func (ur *UserRepository) GetUserByField(ctx context.Context, field SearchField, value string) (*model.User, error) {
+	// log.Printf("\nfield: %s, value: %s\n", field, value)
 
 	cleanValue := strings.TrimSpace(value)
 	if cleanValue == "" {
 		return nil, nil
 	}
+	// log.Printf("\nfield: %s, value: %s\n", field, cleanValue)
 
 	var fieldName string
 	switch field {
@@ -127,7 +131,7 @@ func (ur *UserRepository) GetUserByField(ctx context.Context, field SearchField,
 
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return nil, nil
+			return nil, InvalidFieldOrValue
 		}
 		return nil, fmt.Errorf("failed to fetch user by %s: %w", fieldName, err)
 	}

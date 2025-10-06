@@ -119,3 +119,21 @@ func IsValidEmail(email string) bool {
 	_, err := mail.ParseAddress(email)
 	return err == nil
 }
+
+type usernameOrEmail struct {
+	Email    bool
+	Username bool
+}
+
+func IsUserNameOrEmail(value *string) *usernameOrEmail {
+	if IsValidEmail(*value) {
+		return &usernameOrEmail{
+			Email:    true,
+			Username: false,
+		}
+	}
+	return &usernameOrEmail{
+		Email:    false,
+		Username: true,
+	}
+}

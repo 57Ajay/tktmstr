@@ -30,13 +30,13 @@ func main() {
 	}
 
 	psqlDsn := cfg.PSQL.GetDSN()
-	db, err := database.NewDatabase(psqlDsn)
+	db, err := database.NewDatabase(psqlDsn, cfg.REDIS.GetRedisAddr(), cfg.REDIS.Password, int(cfg.REDIS.DB))
 	if err != nil {
 		fmt.Printf("Failed to init the db: %s", err.Error())
 		return
 	}
 	defer db.Close()
-	fmt.Println("Connected to psql: ", db)
+	fmt.Println("Connected to psql: ", *db)
 
 	router := setupRouter(cfg, db)
 
@@ -76,7 +76,7 @@ func main() {
 func setupRouter(cfg *config.Config, db *database.DB) *chi.Mux {
 	router := chi.NewRouter()
 
-	authService := service.NewAuthService(db.PSQL, cfg)
+	authService := service.NewAuthService(db.PSQL, db.REDIS, cfg)
 	authHandler := handler.NewAuthHandler(authService)
 	router.Mount("/api/v1/auth", authHandler.Routes())
 
