@@ -36,7 +36,7 @@ func main() {
 		return
 	}
 	defer db.Close()
-	fmt.Println("Connected to psql: ", *db)
+	fmt.Println("Connected to psql and redis: ", *db)
 
 	router := setupRouter(cfg, db)
 
