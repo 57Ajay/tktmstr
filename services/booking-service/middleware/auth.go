@@ -24,11 +24,7 @@ var (
 
 type ContextKey string
 
-const (
-	UserIDKey   ContextKey = "userID"
-	UserRoleKey ContextKey = "userRole"
-	TokenKey    ContextKey = "token"
-)
+const UserContextKey ContextKey = "userClaims"
 
 type AuthMiddleware struct {
 	DBRepo *repository.DBRepository
@@ -51,74 +47,50 @@ type JWTClaims struct {
 }
 
 func (m *AuthMiddleware) RequireToken(next http.Handler) http.Handler {
-	return http.HandlerFunc(
-		func(w http.ResponseWriter, r *http.Request) {
-			claims, token, err := m.GetAndValidateToken(r)
-
-			if err != nil {
-				switch err {
-				case ErrTokenNotFound:
-					utils.RespondError(w, http.StatusUnauthorized, "Missing authorization token")
-				case ErrInvalidToken:
-					utils.RespondError(w, http.StatusUnauthorized, "Invalid or expired token")
-				default:
-					utils.RespondError(w, http.StatusUnauthorized, "Failed to extract or validate token")
-				}
-			}
-
-			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-			ctx = context.WithValue(ctx, UserRoleKey, claims.Role)
-			ctx = context.WithValue(ctx, TokenKey, token)
-
-			next.ServeHTTP(w, r.WithContext(ctx))
-
-		},
-	)
-}
-
-func (m *AuthMiddleware) OptionalAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		claims, token, err := m.GetAndValidateToken(r)
-		if token != "" && err != nil {
-			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-			ctx = context.WithValue(ctx, UserRoleKey, claims.Role)
-			ctx = context.WithValue(ctx, TokenKey, token)
-			r = r.WithContext(ctx)
+		claims, _, err := m.GetAndValidateToken(r)
+
+		if err != nil {
+			switch err {
+			case ErrTokenNotFound:
+				utils.RespondError(w, http.StatusUnauthorized, "Missing authorization token")
+			case ErrInvalidToken:
+				utils.RespondError(w, http.StatusUnauthorized, "Invalid or expired token")
+			default:
+				utils.RespondError(w, http.StatusUnauthorized, "Authorization failed")
+			}
+			return
 		}
 
-		next.ServeHTTP(w, r)
+		ctx := context.WithValue(r.Context(), UserContextKey, claims)
+
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 func (m *AuthMiddleware) RequireRole(roles ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, token, err := m.GetAndValidateToken(r)
-			if err != nil {
-				switch err {
-				case ErrTokenNotFound:
-					utils.RespondError(w, http.StatusUnauthorized, "Missing authorization token")
-				case ErrInvalidToken:
-					utils.RespondError(w, http.StatusUnauthorized, "Invalid/Expired Token string")
-				default:
-					utils.RespondError(w, http.StatusUnauthorized, "Failed to verify token")
-				}
+		return m.RequireToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, ok := UserFromContext(r.Context())
+			if !ok {
+				// although This should never happen if RequireToken is working, but whatever...
+				utils.RespondError(w, http.StatusInternalServerError, "Could not retrieve user from context")
+				return
 			}
 
-			hasRole := slices.Contains(roles, claims.Role)
-
-			if !hasRole {
+			if !slices.Contains(roles, claims.Role) {
 				utils.RespondError(w, http.StatusForbidden, "Insufficient permissions")
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), UserIDKey, claims.UserID)
-			ctx = context.WithValue(ctx, UserRoleKey, claims.Role)
-			ctx = context.WithValue(ctx, TokenKey, token)
-
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+			next.ServeHTTP(w, r)
+		}))
 	}
+}
+
+func UserFromContext(ctx context.Context) (*JWTClaims, bool) {
+	claims, ok := ctx.Value(UserContextKey).(*JWTClaims)
+	return claims, ok
 }
 
 func (m *AuthMiddleware) extractToken(r *http.Request) string {
@@ -126,12 +98,10 @@ func (m *AuthMiddleware) extractToken(r *http.Request) string {
 	if authHeader == "" {
 		return ""
 	}
-
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
 		return ""
 	}
-
 	return parts[1]
 }
 
@@ -151,7 +121,7 @@ func (m *AuthMiddleware) ValidateToken(ctx context.Context, tokenString string) 
 }
 
 func (m *AuthMiddleware) validateToken(tokenStr string) (*JWTClaims, error) {
-	token, err := jwt.ParseWithClaims(tokenStr, JWTClaims{}, func(t *jwt.Token) (any, error) {
+	token, err := jwt.ParseWithClaims(tokenStr, &JWTClaims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
@@ -161,13 +131,10 @@ func (m *AuthMiddleware) validateToken(tokenStr string) (*JWTClaims, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	claims, ok := token.Claims.(*JWTClaims)
-
 	if !ok || !token.Valid {
 		return nil, ErrInvalidToken
 	}
-
 	return claims, nil
 }
 
@@ -185,3 +152,4 @@ func (m *AuthMiddleware) GetAndValidateToken(r *http.Request) (*JWTClaims, Token
 	}
 	return claims, Tokenstr(token), nil
 }
+
