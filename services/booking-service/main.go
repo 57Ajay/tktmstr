@@ -12,6 +12,7 @@ import (
 
 	"github.com/57ajay/tktmstr/services/booking-service/config"
 	"github.com/57ajay/tktmstr/services/booking-service/database"
+	"github.com/57ajay/tktmstr/services/booking-service/middleware"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -73,10 +74,10 @@ func main() {
 
 func setupRouter(cfg *config.Config, db *database.DB) *chi.Mux {
 	router := chi.NewRouter()
-
-	// bookingService := service.NewAuthService(db.PSQL, db.REDIS, cfg)
-	// bookingHandler := handler.NewAuthHandler(bookingService)
-	// router.Mount("/api/v1/auth", bookingHandler.Routes())
+	authMiddleWare := middleware.NewAuthMiddleware(db.PSQL, db.REDIS, cfg)
+	router.Group(func(r chi.Router) {
+		r.Use(authMiddleWare.RequireToken)
+	})
 
 	return router
 
